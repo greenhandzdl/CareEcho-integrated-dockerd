@@ -1,0 +1,50 @@
+# ============================================================
+# CareEcho Fay — 数字人核心框架 (web mode)
+# Build context: ../ (CareEcho-integrated root)
+# BUILD_USE_MIRROR=true → apt/pip 全部使用清华源加速
+#
+# Layers: FROM(1) + RUN(apt+pip+cleanup=1) + COPY(2) = 4 heavy layers
+# ============================================================
+FROM python:3.10-slim
+
+LABEL app="careecho-fay"
+LABEL version="v2.2"
+
+ARG BUILD_USE_MIRROR=false
+WORKDIR /app
+
+# Layer 1: 系统依赖 + Python 依赖 + 清理 — 合并为单层
+# pip 23.0.1 需先升级，否则大包下载重试不可靠；torch/torchaudio 大包走 PyPI 直连更稳
+RUN pip install --no-cache-dir pip --upgrade --timeout 120 \
+    && if [ "$BUILD_USE_MIRROR" = "true" ]; then \
+        sed -i 's|deb.debian.org|mirrors.tuna.tsinghua.edu.cn|g' /etc/apt/sources.list.d/debian.sources \
+        && apt-get update && apt-get install -y --no-install-recommends \
+            portaudio19-dev build-essential ffmpeg \
+        && rm -rf /var/lib/apt/lists/* \
+        && PIP_MIRROR="-i https://pypi.tuna.tsinghua.edu.cn/simple"; \
+    else \
+        apt-get update && apt-get install -y --no-install-recommends \
+            portaudio19-dev build-essential ffmpeg \
+        && rm -rf /var/lib/apt/lists/* \
+        && PIP_MIRROR=""; \
+    fi \
+    && pip install --no-cache-dir $PIP_MIRROR \
+        flask~=3.0.0 flask-cors~=3.0.10 requests numpy websockets~=10.4 \
+        ws4py~=0.5.1 openpyxl~=3.0.9 websocket-client pytz \
+        edge_tts pydub tenacity==8.2.3 psutil \
+        flask-httpauth mcp python-docx schedule \
+        aliyun-python-sdk-core pyaudio azure-cognitiveservices-speech \
+        gevent langchain-openai --timeout 300 --retries 10 \
+    && pip install --no-cache-dir torch torchaudio \
+        --index-url https://download.pytorch.org/whl/cpu \
+        --default-timeout=900 --retries 20 \
+    && rm -rf /root/.cache/pip
+
+# Layer 2: 应用代码 + 配置 + entrypoint（源文件已有 +x 权限）
+COPY CareEcho-integrated-v2.2/fay_runtime/ /app/
+COPY CareEcho-integrated-Dockerd/config/fay-system.conf.docker /app/system.conf.docker
+COPY CareEcho-integrated-Dockerd/scripts/entrypoint-fay.sh /entrypoint.sh
+
+EXPOSE 5000 10002
+ENTRYPOINT ["/entrypoint.sh"]
+CMD ["python", "main.py", "start"]

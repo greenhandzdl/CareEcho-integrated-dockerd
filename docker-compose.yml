@@ -1,0 +1,193 @@
+# ============================================================
+# CareEcho Docker Compose — 医疗健康数字人服务平台
+# Ollama 使用宿主机已有实例 (host.docker.internal:11434)，不容器化
+#
+# 启动:
+#   最小部署:  docker compose up -d
+#   +数字人:   docker compose --profile fay up -d
+#   +语音识别: docker compose --profile funasr up -d
+#   全部:      docker compose --profile full up -d
+# ============================================================
+
+services:
+  # ════════════════════════════════════════════════════════
+  # MySQL 8.0 — 必选
+  # ════════════════════════════════════════════════════════
+  mysql:
+    image: mysql:8.0
+    container_name: careecho-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    ports:
+      - "${MYSQL_HOST_PORT:-23306}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./mysql/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - careecho-net
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # ════════════════════════════════════════════════════════
+  # Backend — Flask 业务后端 :5001 — 必选
+  # ════════════════════════════════════════════════════════
+  backend:
+    build:
+      context: ..
+      dockerfile: CareEcho-integrated-Dockerd/dockerfiles/Dockerfile.backend
+      args:
+        BUILD_USE_MIRROR: ${BUILD_USE_MIRROR:-false}
+    container_name: careecho-backend
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      # 服务监听
+      BACKEND_HOST: "0.0.0.0"
+      BACKEND_PORT: "5001"
+      BACKEND_DEBUG: "${BACKEND_DEBUG:-true}"
+      # 数据库 — 容器内通过 service name 连接
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_NAME: ${MYSQL_DATABASE}
+      DB_USER: ${MYSQL_USER}
+      DB_PASSWORD: ${MYSQL_PASSWORD}
+      # JWT
+      TOKEN_SECRET: ${TOKEN_SECRET:-careecho_local_secret_change_me}
+      TOKEN_EXPIRE_SECONDS: "${TOKEN_EXPIRE_SECONDS:-28800}"
+      # AI 模式
+      AI_ANSWER_MODE: ${AI_ANSWER_MODE:-llm_polish}
+      LLM_TIMEOUT_SECONDS: "${LLM_TIMEOUT_SECONDS:-8}"
+      # CORS
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://127.0.0.1:25173}
+      # Fay 数字人
+      FAY_HTTP_URL: "http://fay:5000"
+      FAY_WS_URL: "ws://fay:10002"
+      FAY_CHAT_COMPLETIONS_URL: "http://fay:5000/v1/chat/completions"
+      FAY_CHAT_MODEL: ${OLLAMA_CHAT_MODEL:-qwen2.5:1.5b}
+      # Ollama 兜底 — 指向宿主机
+      OLLAMA_CHAT_COMPLETIONS_URL: "http://host.docker.internal:${OLLAMA_HOST_PORT:-11434}/v1/chat/completions"
+      OLLAMA_CHAT_MODEL: ${OLLAMA_CHAT_MODEL:-qwen2.5:1.5b}
+      # FunASR
+      FUNASR_WS_URL: "ws://funasr:10095"
+      # 知识库路径（容器内挂载）
+      CAREECHO_KNOWLEDGE_DIR: "/app/data/knowledge"
+    ports:
+      - "${BACKEND_HOST_PORT:-25001}:5001"
+    volumes:
+      - storage-data:/app/storage
+      - ../CareEcho-integrated-v2.2/data/knowledge:/app/data/knowledge:ro
+      - ../CareEcho-integrated-v2.2/ai_core:/app/ai_core:ro
+    networks:
+      - careecho-net
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  # ════════════════════════════════════════════════════════
+  # Frontend — Nginx + Vue3 dist :5173 — 必选
+  # ════════════════════════════════════════════════════════
+  frontend:
+    build:
+      context: ..
+      dockerfile: CareEcho-integrated-Dockerd/dockerfiles/Dockerfile.frontend
+      args:
+        BUILD_USE_MIRROR: ${BUILD_USE_MIRROR:-false}
+        VITE_BACKEND_BASE_URL: ${VITE_BACKEND_BASE_URL:-/api}
+        VITE_FAY_HTTP_URL: ${VITE_FAY_HTTP_URL:-http://127.0.0.1:25000}
+        VITE_FAY_WS_URL: ${VITE_FAY_WS_URL:-ws://127.0.0.1:20002}
+        VITE_FUNASR_WS_URL: ${VITE_FUNASR_WS_URL:-ws://127.0.0.1:20095}
+        VITE_XMOV_APP_ID: ${VITE_XMOV_APP_ID:-}
+        VITE_XMOV_APP_SECRET: ${VITE_XMOV_APP_SECRET:-}
+        VITE_XMOV_GATEWAY: ${VITE_XMOV_GATEWAY:-https://nebula-agent.xingyun3d.com/user/v1/ttsa/session}
+    container_name: careecho-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "${FRONTEND_HOST_PORT:-25173}:80"
+      - "${FRONTEND_HTTPS_PORT:-25174}:443"
+    networks:
+      - careecho-net
+
+  # ════════════════════════════════════════════════════════
+  # Fay — 数字人框架 :5000 + WS :10002 — profile: fay
+  # ════════════════════════════════════════════════════════
+  fay:
+    build:
+      context: ..
+      dockerfile: CareEcho-integrated-Dockerd/dockerfiles/Dockerfile.fay
+      args:
+        BUILD_USE_MIRROR: ${BUILD_USE_MIRROR:-false}
+    container_name: careecho-fay
+    restart: unless-stopped
+    profiles: [fay, full]
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      FAY_CHAT_MODEL: ${FAY_CHAT_MODEL:-qwen2.5:1.5b}
+      FAY_EMBEDDING_MODEL: ${FAY_EMBEDDING_MODEL:-qwen3-embedding:0.6b}
+      FAY_ASR_MODE: ${FAY_ASR_MODE:-funasr}
+      FAY_ASR_HOST: ${FAY_ASR_HOST:-funasr}
+      FAY_ASR_PORT: "${FUNASR_PORT:-10095}"
+      FAY_TTS_MODULE: ${FAY_TTS_MODULE:-edge}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434/v1}
+      FAY_INTERNAL_URL: ${FAY_INTERNAL_URL:-http://fay:5000}
+    ports:
+      - "${FAY_HTTP_HOST_PORT:-25000}:5000"
+      - "${FAY_WS_HOST_PORT:-20002}:10002"
+    networks:
+      - careecho-net
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  # ════════════════════════════════════════════════════════
+  # FunASR — 语音识别 WS :10095 — profile: funasr
+  # ════════════════════════════════════════════════════════
+  # 注意: 首次构建需下载模型(~1GB)，耗时较长
+  funasr:
+    build:
+      context: ..
+      dockerfile: CareEcho-integrated-Dockerd/dockerfiles/Dockerfile.funasr
+      args:
+        BUILD_USE_MIRROR: ${BUILD_USE_MIRROR:-false}
+    container_name: careecho-funasr
+    restart: unless-stopped
+    profiles: [funasr, full]
+    environment:
+      FUNASR_MODEL: ${FUNASR_MODEL:-paraformer-zh}
+      FUNASR_PORT: "${FUNASR_PORT:-10095}"
+    ports:
+      - "${FUNASR_WS_HOST_PORT:-20095}:10095"
+    volumes:
+      - funasr-cache:/root/.cache/modelscope
+    networks:
+      - careecho-net
+
+# ════════════════════════════════════════════════════════
+# Volumes
+# ════════════════════════════════════════════════════════
+volumes:
+  mysql-data:
+    name: careecho-mysql-data
+  storage-data:
+    name: careecho-storage-data
+  funasr-cache:
+    name: careecho-funasr-cache
+
+# ════════════════════════════════════════════════════════
+# Network
+# ════════════════════════════════════════════════════════
+networks:
+  careecho-net:
+    name: careecho-net
+    driver: bridge

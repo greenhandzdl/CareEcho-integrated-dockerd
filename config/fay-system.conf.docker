@@ -1,0 +1,26 @@
+[key]
+# CareEcho Docker Fay 配置 — 由 entrypoint-fay.sh 在容器启动时注入环境变量
+# 所有 __XXX__ 占位符在启动时被 sed 替换
+
+# FunASR 语音识别
+ASR_mode = __FAY_ASR_MODE__
+local_asr_ip=__FAY_ASR_HOST__
+local_asr_port=__FAY_ASR_PORT__
+
+# TTS 引擎 (仅使用 edge，无需外部 API key)
+tts_module=__FAY_TTS_MODULE__
+
+# LLM — 宿主机 Ollama
+gpt_api_key=ollama
+gpt_base_url=__OLLAMA_BASE_URL__
+gpt_model_engine=__FAY_CHAT_MODEL__
+
+# Embedding — 同上 Ollama
+embedding_api_model=__FAY_EMBEDDING_MODEL__
+embedding_base_url=__OLLAMA_BASE_URL__
+
+# Web 模式
+start_mode=web
+
+# 服务器地址 (Docker service name)
+fay_url=__FAY_INTERNAL_URL__

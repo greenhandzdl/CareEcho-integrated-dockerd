@@ -1,0 +1,35 @@
+# ============================================================
+# CareEcho FunASR — 语音识别 WebSocket 服务
+# Build context: ../ (CareEcho-integrated root)
+# 首次构建需下载模型(~1GB)，建议模型缓存挂载 volume
+# ============================================================
+FROM python:3.10-slim
+
+LABEL app="careecho-funasr"
+LABEL version="v2.2"
+
+ARG BUILD_USE_MIRROR=false
+WORKDIR /app
+
+# Layer 1: 安装 Python 依赖 — 先升级 pip，torch 大包走 pytorch.org 直连
+RUN pip install --no-cache-dir pip --upgrade --timeout 120 \
+    && if [ "$BUILD_USE_MIRROR" = "true" ]; then \
+        pip install --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple \
+            websockets funasr modelscope numpy --timeout 300 --retries 10; \
+    else \
+        pip install --no-cache-dir \
+            websockets funasr modelscope numpy --timeout 300 --retries 10; \
+    fi \
+    && pip install --no-cache-dir torch torchaudio \
+        --index-url https://download.pytorch.org/whl/cpu \
+        --default-timeout=900 --retries 20 \
+    && rm -rf /root/.cache/pip
+
+COPY CareEcho-integrated-v2.2/integrations/funasr/server.py /app/
+
+EXPOSE 10095
+# shell form + exec 确保 SIGTERM 直达 python；模型通过 volume 挂载到 /root/.cache/modelscope 缓存
+CMD exec python server.py \
+    --host 0.0.0.0 \
+    --port ${FUNASR_PORT:-10095} \
+    --model ${FUNASR_MODEL:-paraformer-zh}

@@ -1,0 +1,38 @@
+# ============================================================
+# CareEcho Backend — Flask 业务后端
+# Build context: ../ (CareEcho-integrated root)
+# BUILD_USE_MIRROR=true → apt/pip 全部使用清华源加速
+#
+# Layers: FROM(1) + RUN(apt+pip+cleanup=1) + COPY(2) = 4 heavy layers
+# ============================================================
+FROM python:3.10-slim
+
+LABEL app="careecho-backend"
+LABEL version="v2.2"
+
+ARG BUILD_USE_MIRROR=false
+WORKDIR /app/backend
+
+# 先 COPY requirements.txt 以利用缓存，再合并 apt + pip 为单层
+COPY CareEcho-integrated-v2.2/backend/requirements.txt ./
+
+# Layer 1: 系统依赖 + Python 依赖 + 清理 — 合并为单层
+RUN if [ "$BUILD_USE_MIRROR" = "true" ]; then \
+        sed -i 's|deb.debian.org|mirrors.tuna.tsinghua.edu.cn|g' /etc/apt/sources.list.d/debian.sources \
+        && apt-get update && apt-get install -y --no-install-recommends netcat-openbsd \
+        && rm -rf /var/lib/apt/lists/* \
+        && pip install --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements.txt; \
+    else \
+        apt-get update && apt-get install -y --no-install-recommends netcat-openbsd \
+        && rm -rf /var/lib/apt/lists/* \
+        && pip install --no-cache-dir -r requirements.txt; \
+    fi \
+    && rm -rf /root/.cache/pip
+
+# Layer 2: 应用代码 + entrypoint（源文件已有 +x 权限）
+COPY CareEcho-integrated-v2.2/backend/ ./
+COPY CareEcho-integrated-Dockerd/scripts/entrypoint-backend.sh /entrypoint.sh
+
+EXPOSE 5001
+ENTRYPOINT ["/entrypoint.sh"]
+CMD ["python", "app.py"]

@@ -1,0 +1,21 @@
+# ── 密钥文件（包含真实密码/API key/Secret）──
+.env
+
+# ── SSL 证书私钥（即使是自签也不应入仓库）──
+config/certs/
+
+# ── Docker 运行时数据 ──
+mysql-data/
+storage-data/
+funasr-cache/
+
+# ── IDE / Editor ──
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# ── OS generated ──
+Thumbs.db
