@@ -55,7 +55,7 @@ CareEcho-integrated-Dockerd/
   │    │    ../v2.2/data/knowledge → /app/data/knowledge (ro)
   │    │    ../v2.2/ai_core → /app/ai_core (ro)       │
   │    ↑                                             │
-  │  Frontend (内部 80→25173 + 443→25174)             │
+  │  Frontend (内部 443→25173 HTTPS + 80→25174 HTTP 重定向)   │
   │    │  Nginx 反向代理:                              │
   │    ├─ /api          → backend:5001                │
   │    ├─ /api/fay/     → fay:5000                    │
@@ -134,9 +134,9 @@ docker compose --profile full up -d
 
 | 地址 | 场景 |
 |------|------|
-| `http://127.0.0.1:25173` | 本地 HTTP（localhost 安全上下文 → 麦克风可用） |
-| `https://127.0.0.1:25174` | 本地 / 局域网 HTTPS（麦克风需要安全上下文） |
-| `https://192.168.x.x:25174` | 局域网其他设备访问 |
+| `https://127.0.0.1:25173` | 本地 / 局域网 HTTPS（主端口，麦克风需要安全上下文） |
+| `http://127.0.0.1:25174` | 本地 HTTP（自动 301 重定向到 HTTPS） |
+| `https://192.168.x.x:25173` | 局域网其他设备访问 |
 
 > 自签证书浏览器会提示「不安全」，点击 **Advanced → Proceed** 即可。
 
@@ -180,7 +180,7 @@ docker compose restart frontend      # 单个服务重启
 | | `TOKEN_EXPIRE_SECONDS` | `28800` | Token 过期（8 小时） |
 | | `AI_ANSWER_MODE` | `llm_polish` | rules=纯规则 / llm_polish=+LLM 润色 |
 | | `LLM_TIMEOUT_SECONDS` | `8` | LLM 调用超时 |
-| | `CORS_ORIGINS` | `http://127.0.0.1:25173` | 多个用逗号分隔 |
+| | `CORS_ORIGINS` | `https://127.0.0.1:25173,http://127.0.0.1:25174` | 多个用逗号分隔 |
 | **Ollama** | `OLLAMA_HOST_PORT` | `11434` | 宿主机 Ollama 端口 |
 | | `OLLAMA_CHAT_MODEL` | `qwen2.5:1.5b` | 聊天模型（与 `ollama list` 一致） |
 | **Fay** | `FAY_HTTP_HOST_PORT` | `25000` | Fay HTTP 宿主机端口 |
@@ -195,8 +195,8 @@ docker compose restart frontend      # 单个服务重启
 | **FunASR** | `FUNASR_WS_HOST_PORT` | `20095` | FunASR WebSocket 宿主机端口 |
 | | `FUNASR_MODEL` | `paraformer-zh` | 语音识别模型 |
 | | `FUNASR_PORT` | `10095` | 容器内监听端口（Fay 的 ASR 复用此值） |
-| **Frontend** | `FRONTEND_HOST_PORT` | `25173` | HTTP 宿主机端口 |
-| | `FRONTEND_HTTPS_PORT` | `25174` | HTTPS 宿主机端口（麦克风需要安全上下文） |
+| **Frontend** | `FRONTEND_HTTPS_PORT` | `25173` | HTTPS 主端口（麦克风需要安全上下文），→ 容器内 443 |
+| | `FRONTEND_HOST_PORT` | `25174` | HTTP 辅助端口（自动 301 重定向到 HTTPS），→ 容器内 80 |
 | | `VITE_BACKEND_BASE_URL` | `/api` | 同源代理路径（不再填绝对 URL） |
 | | `VITE_FAY_HTTP_URL` | `http://127.0.0.1:25000` | 构建默认值，浏览器运行时动态推导 |
 | | `VITE_FAY_WS_URL` | `ws://127.0.0.1:20002` | 构建默认值，浏览器运行时动态推导 |
@@ -213,8 +213,8 @@ docker compose restart frontend      # 单个服务重启
 
 | 服务 | 容器内 | 宿主机 | 协议 |
 |------|--------|--------|------|
-| frontend | 80 | 25173 | HTTP |
-| frontend | 443 | 25174 | HTTPS |
+| frontend | 443 | 25173 | HTTPS |
+| frontend | 80 | 25174 | HTTP（301→HTTPS） |
 | backend | 5001 | 25001 | HTTP |
 | mysql | 3306 | 23306 | MySQL |
 | fay | 5000 | 25000 | HTTP |
@@ -284,7 +284,7 @@ docker compose up -d --build frontend
 ## 常见问题
 
 **Q: 浏览器无法使用麦克风？**
-A: `getUserMedia` 需要 HTTPS 安全上下文。局域网访问用 `https://<IP>:25174`，点击 Advanced → Proceed 跳过自签证书警告。localhost 访问 `http://127.0.0.1:25173` 也被浏览器视为安全上下文。
+A: `getUserMedia` 需要 HTTPS 安全上下文。局域网访问用 `https://<IP>:25173`，点击 Advanced → Proceed 跳过自签证书警告。localhost 访问 `https://127.0.0.1:25173` 正常使用，`http://127.0.0.1:25174` 会自动 301 重定向到 HTTPS。
 
 **Q: 数字人（Xmov）不显示？**
 A: 确认 `.env` 中 `VITE_XMOV_APP_ID` / `VITE_XMOV_APP_SECRET` 已填入真实密钥，且改后执行 `docker compose up -d --build frontend` 重新构建。密钥在 `npm build` 时注入 JS bundle，仅改 `.env` 不重建无效。

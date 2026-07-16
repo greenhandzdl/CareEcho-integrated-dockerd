@@ -4,7 +4,7 @@
 # BUILD_USE_MIRROR=true → npm 使用淘宝源
 #
 # Stage 1 (builder): ARG+ENV(1) + COPY pkg(1) + RUN npm(1) + COPY src(1) + RUN build(1) = 5
-# Stage 2 (runtime): FROM(1) + COPY dist+conf+certs(1) = 2 — 极简
+# Stage 2 (runtime): FROM(1) + COPY dist(1) = 2 — nginx conf/certs 由 compose bind mount
 # ============================================================
 FROM node:20-alpine AS builder
 
@@ -54,9 +54,8 @@ LABEL app="careecho-frontend"
 LABEL version="v2.2"
 
 COPY --from=builder /app/dist /usr/share/nginx/html
-COPY CareEcho-integrated-Dockerd/config/nginx-default.conf /etc/nginx/conf.d/default.conf
-COPY CareEcho-integrated-Dockerd/config/nginx-shared.inc /etc/nginx/conf.d/shared.inc
-COPY CareEcho-integrated-Dockerd/config/certs /etc/nginx/certs
+
+# nginx 配置和证书通过 compose volumes 绑挂，修改后只需重启容器，无需重建镜像
 
 EXPOSE 80 443
 CMD ["nginx", "-g", "daemon off;"]
